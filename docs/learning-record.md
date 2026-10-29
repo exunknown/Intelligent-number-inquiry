@@ -10,3 +10,6 @@
 - `BuiltinInsightTemplateProvider` 只负责把模板解析为 `AnalysisPlan`：内置 GMV 月度模板锁定 `region_name → category → brand` 下钻路径，通用模板只使用用户显式维度，未选维度时仅生成概览、趋势和 AI 块；`save_report` 不影响分析计划，存储准入由后续报告服务处理。
 - `InsightGraphEvidenceService` 统一承载图谱展开、版本过滤、权限闭包和脱敏投影，返回的图谱 `Evidence` 永远为 `verified=false`，异常只降级为空证据；旧 `recall_knowledge_graph` 节点仍负责列、值、业务关键词种子及原有 progress/结果摘要，并调用同一服务，避免洞察与问数出现两套权限规则。
 - 图谱业务 `metric` 节点必须通过 `business_key` 匹配 `allowed_metrics`；`fact_order` 表或列范围只用于其他业务节点，不再被当作业务指标权限的替代证明。
+- `InsightNarrativeService` 只向 LLM 提供允许引用的分析块、证据 ID、来源、验证状态和 `number_literals`，不传原始证据 payload；每次总结在调用前显式消耗一次 LLM 预算，`await_with_budget` 不再重复计数。所有模型声明必须经 `validate_claims`：趋势/归因只能引用已验证指标证据，数字必须匹配已验证字面量，图谱不得证明因果，无引用的限制声明可以直接保留。
+- AI 证据映射会同时按允许分析块的 `evidence_refs` 裁剪，Prompt 与声明校验使用同一范围；数字字面量优先识别完整 ISO/中文日期，context 的因果拦截覆盖“导致、造成、引起、使得、由于、原因是”等明确措辞，相关/关联/集中在仍可表达。
+- 排查发现：共享 `await_with_budget` 的通用异常分支目前用 `RuntimeError()` 判断 LLM 失败类型，`httpx` 传输异常会原样传播但不会计入熔断；该旧行为未随洞察 Task 3 修改，后续若修复需单独执行现有问数链路回归。
