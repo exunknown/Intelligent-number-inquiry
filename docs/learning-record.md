@@ -16,3 +16,5 @@
 - `InsightReportService` 直接组合模板计划、共享指标执行、图谱证据和 AI 归纳，不调用 `/api/query`。概览、趋势和首层归因失败终止；图谱、AI 和后续下钻按块降级；`report_result/error` 只在 `generate` 统一去重。`insight_report` 配置仅控制新入口，报告部分完成记为 `partial`，不计入成功。
 - 每次洞察派生查询由 `InsightQueryAuditService` 使用 `root_request_id:sequence` 审计，保存实际 IR、Cube 查询和块/深度/路径上下文，失败仅记录日志。`serialize_sse_event` 是问数与洞察共用帧格式，`QueryService` 原协议字段保持不变；`InsightReportStream` 另行负责报告序号、心跳、持久化和终态去重。
 - 贡献与每层下钻都必须生成派生 `Evidence`，在字符串投影前保留变化额、贡献率及百分比展示字面量，供真实 AI 引用校验使用；TopN 的“其他”只要包含缺失成员就整组标记 `missing`，不得补零。审计 `block_id` 使用实际触发查询的分析块，深层下钻的普通异常只降级当前块，截断与对账失败使用不同停止原因。
+- 独立报告入口为 `POST /api/insight-reports/generate`，事件重放为 `GET /api/insight-reports/events/{request_id}`；二者使用独立的 `api:insight-report execute` 权限和带部门范围校验的 `QueryPrincipal`，不经过 `/api/query` 或其权限依赖。`insight_report.enabled=false` 时路由在认证和存储依赖前返回 404。
+- 即席报告无需数据库报告表即可重放：`InsightReportStream` 在首帧前向 Redis 写入用户、策略版本和部门范围摘要，TTL 与 SSE 帧一致；重放重新构造当前权限快照，非所有者或摘要变化返回 403，不重新执行报告。生成路由复用资源准入和请求体上限，等待事件期间发送心跳，断开时关闭生成器并释放租约。

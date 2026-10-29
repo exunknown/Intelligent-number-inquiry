@@ -125,6 +125,26 @@ async def get_query_principal(
     return QueryPrincipal(auth=auth, permissions=permissions)
 
 
+async def get_insight_report_principal(
+    auth: Annotated[
+        AuthContext,
+        Depends(require_api_permission("api:insight-report", "execute")),
+    ],
+    authorization_service: Annotated[
+        AuthorizationService, Depends(get_authorization_service)
+    ],
+) -> QueryPrincipal:
+    """构造独立洞察报告权限快照，并拒绝空部门数据范围。"""
+
+    permissions = await build_permission_snapshot(auth, authorization_service)
+    if not permissions.allowed_department_ids:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "no_data_scope", "message": "no department data scope"},
+        )
+    return QueryPrincipal(auth=auth, permissions=permissions)
+
+
 def require_permission_snapshot(resource: str, action: str):
     """构造 API 授权后返回权限快照的依赖。"""
 

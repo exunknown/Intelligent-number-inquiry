@@ -14,6 +14,7 @@ from app.api.lifespan import lifespan
 from app.api.routers.authz_router import authz_router
 from app.api.routers.export_router import export_router
 from app.api.routers.health_router import health_router
+from app.api.routers.insight_report_router import insight_report_router
 from app.api.routers.knowledge_graph_router import knowledge_graph_router
 from app.api.routers.metric_candidate_router import metric_candidate_router
 from app.api.routers.metric_catalog_router import metric_catalog_router
@@ -36,6 +37,7 @@ app.add_middleware(
 
 # 把查询路由注册进应用；没有挂载时，/docs 和真实 HTTP 请求都访问不到该接口
 app.include_router(query_router)
+app.include_router(insight_report_router)
 app.include_router(export_router)
 app.include_router(session_router)
 app.include_router(semantic_model_router)

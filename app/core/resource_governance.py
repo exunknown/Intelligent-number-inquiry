@@ -178,7 +178,7 @@ def validate_content_length(content_length: str | None, max_bytes: int) -> int |
 
 
 class QueryBodyLimitMiddleware:
-    """只为问数接口限制请求体字节数，兼容 Content-Length 和分块请求。"""
+    """为问数和洞察生成接口限制请求体字节数。"""
 
     def __init__(self, app, max_bytes: int):
         if max_bytes <= 0:
@@ -187,7 +187,10 @@ class QueryBodyLimitMiddleware:
         self.max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send):
-        if scope.get("type") != "http" or scope.get("path") != "/api/query":
+        if scope.get("type") != "http" or scope.get("path") not in {
+            "/api/query",
+            "/api/insight-reports/generate",
+        }:
             await self.app(scope, receive, send)
             return
 

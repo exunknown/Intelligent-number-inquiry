@@ -67,6 +67,9 @@ from app.repositories.qdrant.cube_member_qdrant_repository import (
 )
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 from app.repositories.redis.cache_repository import CacheRepository
+from app.repositories.redis.insight_report_access_repository import (
+    InsightReportAccessRepository,
+)
 from app.repositories.redis.sse_event_repository import SSEEventRepository
 from app.security.sql_policy import SQLPolicyEngine, SQLPolicyLimits
 from app.services.application_user_admin_service import ApplicationUserAdminService
@@ -77,6 +80,11 @@ from app.services.authorization_service import (
 )
 from app.services.cache_service import CacheService
 from app.services.cube_semantic_model_compiler import CubeSemanticModelCompiler
+from app.services.insight_graph_evidence_service import InsightGraphEvidenceService
+from app.services.insight_narrative_service import InsightNarrativeService
+from app.services.insight_query_audit_service import InsightQueryAuditService
+from app.services.insight_report_service import InsightReportService
+from app.services.insight_template_provider import BuiltinInsightTemplateProvider
 from app.services.keycloak_user_service import KeycloakUserService
 from app.services.knowledge_graph_query_service import KnowledgeGraphQueryService
 from app.services.knowledge_graph_service import KnowledgeGraphService
@@ -196,6 +204,15 @@ async def get_sse_event_repository() -> SSEEventRepository:
     """创建进程级 Redis SSE 事件仓储。"""
 
     return SSEEventRepository(
+        get_redis_client_manager().client,
+        app_config.redis,
+    )
+
+
+async def get_insight_report_access_repository() -> InsightReportAccessRepository:
+    """创建进程级 Redis 洞察重放访问摘要仓储。"""
+
+    return InsightReportAccessRepository(
         get_redis_client_manager().client,
         app_config.redis,
     )
@@ -507,6 +524,49 @@ async def get_metric_execution_service(
     """创建请求级共享指标执行服务。"""
 
     return MetricExecutionService(cube_repository, cache_service)
+
+
+async def get_insight_knowledge_graph_repository(
+    meta_mysql_repository: Annotated[
+        MetaMySQLRepository, Depends(get_meta_mysql_repository)
+    ],
+) -> KnowledgeGraphRepository | Neo4jKnowledgeGraphRepository | None:
+    """图谱初始化失败时交由报告块降级，不阻断数值分析。"""
+
+    try:
+        return await get_knowledge_graph_repository(meta_mysql_repository)
+    except RuntimeError:
+        return None
+
+
+async def get_insight_report_service(
+    semantic_model_repository: Annotated[
+        SemanticModelRepository, Depends(get_query_semantic_model_repository)
+    ],
+    metric_execution_service: Annotated[
+        MetricExecutionService, Depends(get_metric_execution_service)
+    ],
+    query_audit_repository: Annotated[
+        QueryAuditRepository, Depends(get_query_audit_repository)
+    ],
+    knowledge_graph_repository: Annotated[
+        KnowledgeGraphRepository | Neo4jKnowledgeGraphRepository | None,
+        Depends(get_insight_knowledge_graph_repository),
+    ],
+) -> InsightReportService:
+    """组装不经过自然语言问数图的独立报告运行时。"""
+
+    return InsightReportService(
+        semantic_model_repository=semantic_model_repository,
+        template_provider=BuiltinInsightTemplateProvider(),
+        metric_execution=metric_execution_service,
+        graph_evidence_service=InsightGraphEvidenceService(
+            knowledge_graph_repository,
+            MappingProxyType(asdict(app_config.knowledge_graph)),
+        ),
+        narrative_service=InsightNarrativeService(),
+        query_audit_service=InsightQueryAuditService(query_audit_repository),
+    )
 
 
 async def get_value_es_repository() -> ValueESRepository:

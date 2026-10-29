@@ -13,9 +13,14 @@ class InsightReportStream:
         request_id: str,
         repository=None,
         heartbeat_seconds: float | None = None,
+        access_repository=None,
+        access=None,
     ):
         self.request_id = request_id
         self.repository = repository
+        self.access_repository = access_repository
+        self.access = access
+        self.access_saved = False
         self.heartbeat_seconds = (
             app_config.sse.heartbeat_seconds
             if heartbeat_seconds is None
@@ -35,6 +40,16 @@ class InsightReportStream:
                 event_type,
             )
             return None
+        if not self.access_saved:
+            self.access_saved = True
+            if self.access_repository is not None and self.access is not None:
+                try:
+                    await self.access_repository.save(self.request_id, self.access)
+                except Exception:
+                    logger.warning(
+                        "Failed to persist insight report access request_id={}",
+                        self.request_id,
+                    )
         if event_type in _TERMINAL_TYPES:
             self.terminal_sent = True
         self.sequence += 1
