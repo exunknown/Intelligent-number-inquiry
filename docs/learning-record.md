@@ -7,3 +7,4 @@
 - 自动贡献归因仅支持 `aggregation_type` 为 `sum` 或 `count` 的指标；非可加指标只保留概览、趋势等描述性分析。
 - 维度成员缺失时默认按 `missing` 处理，不得默认补零；未完成本期、基期与父级指标对账的证据不得继续下钻。
 - `insight_query_planner` 在任何查询前校验完整且等长的周期、上海时区当前日期、指标与维度权限、下钻深度和无环块依赖；所有本期、基期、趋势及下钻查询均通过现有 `validate_metric_query_result` 派生，不另建过滤操作符规则。
+- `BuiltinInsightTemplateProvider` 只负责把模板解析为 `AnalysisPlan`：内置 GMV 月度模板锁定 `region_name → category → brand` 下钻路径，通用模板只使用用户显式维度，未选维度时仅生成概览、趋势和 AI 块；`save_report` 不影响分析计划，存储准入由后续报告服务处理。
