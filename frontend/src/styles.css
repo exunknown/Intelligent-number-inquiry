@@ -55,8 +55,16 @@ body {
 }
 
 button,
+input,
+select,
 textarea {
     font: inherit;
+}
+
+button:not(:disabled),
+select:not(:disabled),
+input[type="checkbox"]:not(:disabled) {
+    cursor: pointer;
 }
 
 ::selection {

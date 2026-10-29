@@ -3,6 +3,7 @@
  * 负责聊天会话状态、SSE 事件消费和整体页面布局（「数字账房」工作台）
  */
 import {
+    ChartNoAxesCombined,
     Eraser,
     MessageCircle,
     MessageSquarePlus,
@@ -19,6 +20,7 @@ import { SemanticModelPage } from "./components/SemanticModelPage";
 import { SessionList } from "./components/SessionList";
 import { UserAvatarMenu, type UserAvatarMenuHandle } from "./components/UserAvatarMenu";
 import { UserManagementPanel } from "./components/UserManagementPanel";
+import { InsightReportPage } from "./components/insight/InsightReportPage";
 import {
     archiveQuerySession,
     createQuerySession,
@@ -103,6 +105,7 @@ type AppProps = {
 
 type AppPath =
     | "/"
+    | "/insight-report"
     | "/history"
     | "/user-management"
     | "/knowledge-graph"
@@ -111,6 +114,7 @@ type AppPath =
     | "/agent-management/cubes";
 
 function readAppPath(): AppPath {
+    if (window.location.pathname === "/insight-report") return "/insight-report";
     if (window.location.pathname === "/history") return "/history";
     if (window.location.pathname === "/user-management") return "/user-management";
     if (window.location.pathname === "/knowledge-graph") return "/knowledge-graph";
@@ -144,6 +148,7 @@ export default function App({ username }: AppProps) {
     const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
     const [draft, setDraft] = useState("");
     const [activeController, setActiveController] = useState<AbortController | null>(null);
+    const [insightRunning, setInsightRunning] = useState(false);
     const [canManageUsers, setCanManageUsers] = useState<boolean | null>(null);
     const [canManageSemanticModel, setCanManageSemanticModel] = useState<boolean | null>(null);
     const [capabilityError, setCapabilityError] = useState<unknown>(null);
@@ -175,8 +180,12 @@ export default function App({ username }: AppProps) {
 
     const navigateTo = (nextPath: AppPath) => {
         if (nextPath === path) return;
-        if (isStreaming) {
-            setNavigationError("查询进行中，请先停止查询后再切换页面。");
+        if (isStreaming || insightRunning) {
+            setNavigationError(
+                insightRunning
+                    ? "报告生成中，请先停止生成后再切换页面。"
+                    : "查询进行中，请先停止查询后再切换页面。",
+            );
             return;
         }
         const leavingAgentManagement =
@@ -193,9 +202,13 @@ export default function App({ username }: AppProps) {
     useEffect(() => {
         const handlePopState = () => {
             const nextPath = readAppPath();
-            if (isStreaming) {
+            if (isStreaming || insightRunning) {
                 window.history.pushState({}, "", path);
-                setNavigationError("查询进行中，请先停止查询后再切换页面。");
+                setNavigationError(
+                    insightRunning
+                        ? "报告生成中，请先停止生成后再切换页面。"
+                        : "查询进行中，请先停止查询后再切换页面。",
+                );
                 return;
             }
             const leavingAgentManagement =
@@ -210,7 +223,7 @@ export default function App({ username }: AppProps) {
         };
         window.addEventListener("popstate", handlePopState);
         return () => window.removeEventListener("popstate", handlePopState);
-    }, [isStreaming, path, semanticModelDirty]);
+    }, [insightRunning, isStreaming, path, semanticModelDirty]);
 
     useEffect(() => {
         const desktopMediaQuery = window.matchMedia("(min-width: 1024px)");
@@ -321,6 +334,13 @@ export default function App({ username }: AppProps) {
         initialSessionLoadedRef.current = true;
         void refreshSessions(false);
     }, []);
+
+    useEffect(() => {
+        if (insightRunning) return;
+        setNavigationError((current) =>
+            current === "报告生成中，请先停止生成后再切换页面。" ? null : current,
+        );
+    }, [insightRunning]);
 
     const updateSessionSummary = (updated: QuerySessionSummary) => {
         setSessions((current) =>
@@ -554,7 +574,9 @@ export default function App({ username }: AppProps) {
     };
 
     const pageTitle =
-        path === "/user-management"
+        path === "/insight-report"
+            ? "洞察报告"
+            : path === "/user-management"
             ? "用户管理"
             : path === "/knowledge-graph"
               ? "知识图谱"
@@ -564,7 +586,9 @@ export default function App({ username }: AppProps) {
                 ? "Agent 管理"
                 : "问数工作台";
     const pageSubtitle =
-        path === "/user-management"
+        path === "/insight-report"
+            ? "指标趋势、贡献归因与证据归纳"
+            : path === "/user-management"
             ? "管理应用角色、账号状态和有效权限摘要"
             : path === "/knowledge-graph"
               ? "商品经营、客户行为与区域关系"
@@ -576,7 +600,8 @@ export default function App({ username }: AppProps) {
     const isAgentManagementPage = isAgentManagementPath(path);
     const isUserManagementPage = path === "/user-management";
     const isKnowledgeGraphPage = path === "/knowledge-graph";
-    const isAdminPage = isUserManagementPage || isAgentManagementPage || isKnowledgeGraphPage;
+    const isInsightPage = path === "/insight-report";
+    const isAdminPage = isUserManagementPage || isAgentManagementPage || isKnowledgeGraphPage || isInsightPage;
 
     return (
         <div className="h-dvh overflow-hidden bg-paper text-ink">
@@ -671,6 +696,26 @@ export default function App({ username }: AppProps) {
                             </div>
                         </div>
                         <div className="flex items-center gap-1 sm:gap-3">
+                            {(path === "/" || isInsightPage) && (
+                                <nav aria-label="工作模式" className="mr-2 hidden items-center rounded-md bg-ink/5 p-0.5 md:flex">
+                                    <button
+                                        type="button"
+                                        aria-pressed={path === "/"}
+                                        onClick={() => navigateTo("/")}
+                                        className={`flex h-9 items-center gap-1.5 rounded px-3 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cinnabar/40 ${path === "/" ? "bg-white text-cinnabar shadow-sm" : "text-ink/55 hover:text-ink"}`}
+                                    >
+                                        <MessageCircle className="h-4 w-4" aria-hidden="true" />智能问数
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-pressed={isInsightPage}
+                                        onClick={() => navigateTo("/insight-report")}
+                                        className={`flex h-9 items-center gap-1.5 rounded px-3 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cinnabar/40 ${isInsightPage ? "bg-white text-cinnabar shadow-sm" : "text-ink/55 hover:text-ink"}`}
+                                    >
+                                        <ChartNoAxesCombined className="h-4 w-4" aria-hidden="true" />洞察报告
+                                    </button>
+                                </nav>
+                            )}
                             <button
                                 ref={mobileSessionTriggerRef}
                                 type="button"
@@ -734,7 +779,9 @@ export default function App({ username }: AppProps) {
                         </p>
                     )}
 
-                    {path === "/history" ? (
+                    {path === "/insight-report" ? (
+                        <InsightReportPage onRunningChange={setInsightRunning} />
+                    ) : path === "/history" ? (
                         <HistoryPage
                             selectedSessionId={sessionId}
                             onBack={() => navigateTo("/")}
