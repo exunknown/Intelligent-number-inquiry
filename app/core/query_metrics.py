@@ -11,8 +11,8 @@ from functools import lru_cache
 from statistics import quantiles
 from typing import Deque
 
-_OUTCOMES = {"success", "error", "cancelled", "aborted"}
-_ROUTES = {"metric", "sql"}
+_OUTCOMES = {"success", "partial", "error", "cancelled", "aborted"}
+_ROUTES = {"metric", "sql", "insight"}
 _DEPENDENCIES = {
     "llm",
     "embedding",
@@ -87,6 +87,16 @@ _ERROR_CODES = {
     "invalid_data_scope",
     "invalid_identity",
     "invalid_model_output",
+    "insight_analysis_plan_invalid",
+    "insight_drill_path_locked",
+    "insight_llm_validation_failed",
+    "insight_metric_evidence_unavailable",
+    "insight_query_budget_exhausted",
+    "insight_report_store_unavailable",
+    "insight_semantic_snapshot_unavailable",
+    "insight_template_metric_mismatch",
+    "insight_template_not_found",
+    "insight_time_dimension_required",
     "metadata_out_of_sync",
     "no_data_scope",
     "rate_limited",
@@ -126,6 +136,7 @@ class QueryMetrics:
         self._latencies: Deque[float] = deque(maxlen=sample_limit)
         self._requests_total = 0
         self._successes_total = 0
+        self._partials_total = 0
         self._errors_total = 0
         self._cancelled_total = 0
         self._outcomes: Counter[str] = Counter()
@@ -217,6 +228,8 @@ class QueryMetrics:
             self._latencies.append(max(0.0, float(duration_ms)))
             if normalized_outcome == "success":
                 self._successes_total += 1
+            elif normalized_outcome == "partial":
+                self._partials_total += 1
             elif normalized_outcome == "cancelled":
                 self._cancelled_total += 1
             elif normalized_outcome in {"error", "other"}:
@@ -287,6 +300,7 @@ class QueryMetrics:
             return {
                 "requests_total": self._requests_total,
                 "successes_total": self._successes_total,
+                "partials_total": self._partials_total,
                 "errors_total": self._errors_total,
                 "cancelled_total": self._cancelled_total,
                 "outcomes": dict(self._outcomes),

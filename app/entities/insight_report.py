@@ -1,7 +1,7 @@
 """洞察报告请求与完成结果的领域对象。"""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 from app.entities.insight import AnalysisBlock, ReportVariables
 
@@ -28,3 +28,7 @@ class CompletedInsightReport:
     status: Literal["completed", "partial"]
     warnings: tuple[str, ...]
     blocks: tuple[AnalysisBlock, ...]
+
+
+class InsightReportWriter(Protocol):
+    async def save(self, report: CompletedInsightReport) -> str: ...

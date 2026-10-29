@@ -73,6 +73,7 @@ from app.services.cache_service import CacheService
 from app.services.conversation_context import ConversationContextBuilder
 from app.services.metric_execution_service import MetricExecutionService
 from app.services.semantic_metric_relation_service import SemanticMetricRelationService
+from app.services.sse_frames import serialize_sse_event
 
 _AUDIT_EVENT_FIELDS = (
     "query_mode",
@@ -92,7 +93,6 @@ _AUDIT_EVENT_FIELDS = (
     "sql_execution_duration_ms",
     "turn_context",
 )
-_SSE_PROTOCOL_VERSION = 1
 _SEMANTIC_SNAPSHOT_TIMEOUT_SECONDS = 1.0
 
 
@@ -361,21 +361,6 @@ def build_query_message_snapshot(
             if isinstance(terminal_event.get("retryable"), bool)
             else None
         ),
-    )
-
-
-def _serialize_sse_event(payload: dict, request_id: str, sequence: int) -> str:
-    """用标准 SSE id 和注释携带诊断元数据，保持 data JSON 向后兼容。"""
-
-    timestamp = datetime.now(timezone.utc).isoformat()
-    metadata = (
-        f": protocol_version={_SSE_PROTOCOL_VERSION} "
-        f"request_id={request_id} timestamp={timestamp}\n"
-    )
-    event_id = f"{request_id}:{sequence}"
-    return (
-        f"{metadata}id: {event_id}\n"
-        f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
     )
 
 
@@ -728,7 +713,7 @@ class QueryService:
         async def serialize(payload: dict) -> str:
             nonlocal event_sequence
             event_sequence += 1
-            frame = _serialize_sse_event(payload, request_id, event_sequence)
+            frame = serialize_sse_event(payload, request_id, event_sequence)
             if self.sse_event_repository is not None:
                 try:
                     await self.sse_event_repository.append_frame(

@@ -293,6 +293,18 @@ class SSEConfig:
 
 
 @dataclass
+class InsightReportConfig:
+    """独立洞察报告运行时配置。"""
+
+    enabled: bool
+    request_timeout_seconds: float
+    max_queries: int
+    max_members: int
+    max_cube_concurrency: int
+    max_llm_calls: int
+
+
+@dataclass
 class MetricsConfig:
     """Prometheus 指标端点配置。"""
 
@@ -327,6 +339,7 @@ class AppConfig:
     sql_safety: SQLSafetyConfig
     resource: ResourceConfig
     sse: SSEConfig
+    insight_report: InsightReportConfig
     metrics: MetricsConfig
 
 
