@@ -3,7 +3,34 @@ import unittest
 from unittest.mock import patch
 
 from app.core.query_errors import QueryExecutionError
+from app.entities.auth import AuthContext, PermissionSnapshot, QueryPrincipal
 from app.services.query_service import QueryService
+
+
+def _principal():
+    return QueryPrincipal(
+        auth=AuthContext(
+            user_id="user-1",
+            username="analyst",
+            roles=frozenset({"analyst"}),
+            token_id=None,
+            issued_at=0,
+            expires_at=0,
+        ),
+        permissions=PermissionSnapshot(
+            policy_version=7,
+            allowed_metrics=frozenset({"ecommerce.gmv"}),
+            allowed_tables=frozenset(),
+            allowed_columns=frozenset(),
+            allowed_department_ids=frozenset({"D001"}),
+            sql_fallback_allowed=False,
+        ),
+    )
+
+
+class _Lease:
+    async def release(self):
+        return None
 
 
 class QueryServiceSSETest(unittest.IsolatedAsyncioTestCase):
@@ -28,7 +55,14 @@ class QueryServiceSSETest(unittest.IsolatedAsyncioTestCase):
             self.calls.append((query_text, route_reason))
 
     @staticmethod
-    def _service(audit_repository=None, candidate_repository=None):
+    def _service(
+        audit_repository=None,
+        candidate_repository=None,
+        metric_execution_service=None,
+    ):
+        optional = {}
+        if metric_execution_service is not None:
+            optional["metric_execution_service"] = metric_execution_service
         return QueryService(
             meta_mysql_repository=None,
             embedding_client=None,
@@ -39,17 +73,28 @@ class QueryServiceSSETest(unittest.IsolatedAsyncioTestCase):
             value_es_repository=None,
             query_audit_repository=audit_repository,
             metric_candidate_repository=candidate_repository,
+            **optional,
         )
 
     async def _collect_events(self, service):
-        chunks = [chunk async for chunk in service.query("test query")]
-        self.assertTrue(
-            all(
-                chunk.startswith("data: ") and chunk.endswith("\n\n")
-                for chunk in chunks
+        chunks = [
+            chunk
+            async for chunk in service.query(
+                "test query",
+                principal=_principal(),
+                lease=_Lease(),
             )
-        )
-        return [json.loads(chunk.removeprefix("data: ").strip()) for chunk in chunks]
+        ]
+        events = []
+        for chunk in chunks:
+            payload = "\n".join(
+                line.removeprefix("data:").strip()
+                for line in chunk.splitlines()
+                if line.startswith("data:")
+            )
+            self.assertTrue(payload)
+            events.append(json.loads(payload))
+        return events
 
     async def test_preserves_custom_events_unchanged(self):
         custom_event = {
@@ -58,14 +103,21 @@ class QueryServiceSSETest(unittest.IsolatedAsyncioTestCase):
             "status": "running",
             "extra": {"source": "graph"},
         }
+        terminal_event = {
+            "type": "result",
+            "data": [],
+            "source": "metric",
+            "verified": True,
+        }
 
         async def fake_astream(**kwargs):
             yield custom_event
+            yield terminal_event
 
         with patch("app.services.query_service.graph.astream", fake_astream):
             events = await self._collect_events(self._service())
 
-        self.assertEqual([custom_event], events)
+        self.assertEqual([custom_event, terminal_event], events)
 
     async def test_serializes_query_execution_error_with_public_fields(self):
         async def fake_astream(**kwargs):
@@ -237,6 +289,36 @@ class QueryServiceSSETest(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual([], candidate_repository.calls)
+
+    async def test_injects_metric_execution_service_into_graph_context(self):
+        principal = _principal()
+        execution_service = object()
+        captured = {}
+
+        async def fake_astream(**kwargs):
+            captured.update(kwargs)
+            yield {
+                "type": "result",
+                "data": [],
+                "source": "metric",
+                "verified": True,
+            }
+
+        service = self._service(metric_execution_service=execution_service)
+        with patch("app.services.query_service.graph.astream", fake_astream):
+            _ = [
+                chunk
+                async for chunk in service.query(
+                    "test query",
+                    principal=principal,
+                    lease=_Lease(),
+                )
+            ]
+
+        self.assertIs(
+            execution_service,
+            captured["context"]["metric_execution_service"],
+        )
 
 
 if __name__ == "__main__":

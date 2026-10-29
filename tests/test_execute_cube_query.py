@@ -3,9 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.core.query_errors import QueryExecutionError
+from app.entities.auth import AuthContext, PermissionSnapshot, QueryPrincipal
 from app.entities.column_info import ColumnInfo
 from app.entities.cube_member import CubeMember
 from app.entities.table_info import TableInfo
+from app.services.metric_execution_service import MetricExecutionService
 
 
 class _FakeCubeRepository:
@@ -14,11 +16,39 @@ class _FakeCubeRepository:
         self.error = error
         self.calls = []
 
-    async def load(self, query):
+    async def load(
+        self,
+        query,
+        user_id,
+        department_ids,
+        policy_version,
+        **kwargs,
+    ):
         self.calls.append(query)
         if self.error is not None:
             raise self.error
         return self.response
+
+
+def _principal():
+    return QueryPrincipal(
+        auth=AuthContext(
+            user_id="user-1",
+            username="analyst",
+            roles=frozenset({"analyst"}),
+            token_id=None,
+            issued_at=0,
+            expires_at=0,
+        ),
+        permissions=PermissionSnapshot(
+            policy_version=7,
+            allowed_metrics=frozenset({"ecommerce.gmv"}),
+            allowed_tables=frozenset(),
+            allowed_columns=frozenset(),
+            allowed_department_ids=frozenset({"D001"}),
+            sql_fallback_allowed=False,
+        ),
+    )
 
 
 class _FailingDWRepository:
@@ -43,10 +73,14 @@ class ExecuteCubeQueryTest(unittest.IsolatedAsyncioTestCase):
             }
         )
         dw_repository = _FailingDWRepository()
+        principal = _principal()
         events = []
         runtime = SimpleNamespace(
             context={
                 "cube_repository": cube_repository,
+                "metric_execution_service": MetricExecutionService(cube_repository),
+                "auth": principal.auth,
+                "permissions": principal.permissions,
                 "dw_mysql_repository": dw_repository,
             },
             stream_writer=events.append,
@@ -96,10 +130,16 @@ class ExecuteCubeQueryTest(unittest.IsolatedAsyncioTestCase):
                 error = QueryExecutionError(code, f"{code} message", False)
                 cube_repository = _FakeCubeRepository(error=error)
                 dw_repository = _FailingDWRepository()
+                principal = _principal()
                 events = []
                 runtime = SimpleNamespace(
                     context={
                         "cube_repository": cube_repository,
+                        "metric_execution_service": MetricExecutionService(
+                            cube_repository
+                        ),
+                        "auth": principal.auth,
+                        "permissions": principal.permissions,
                         "dw_mysql_repository": dw_repository,
                     },
                     stream_writer=events.append,
@@ -113,6 +153,68 @@ class ExecuteCubeQueryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(error, raised.exception)
                 self.assertEqual([], dw_repository.calls)
                 self.assertEqual("error", events[-1]["status"])
+
+    async def test_delegates_to_shared_execution_service(self):
+        from app.agent.nodes.execute_cube_query import execute_cube_query
+        from app.entities.auth import AuthContext, PermissionSnapshot, QueryPrincipal
+        from app.entities.metric_execution import MetricExecutionResult
+
+        cube_query = {"measures": ["ecommerce.gmv"]}
+        principal = QueryPrincipal(
+            auth=AuthContext(
+                user_id="user-1",
+                username="analyst",
+                roles=frozenset({"analyst"}),
+                token_id=None,
+                issued_at=0,
+                expires_at=0,
+            ),
+            permissions=PermissionSnapshot(
+                policy_version=7,
+                allowed_metrics=frozenset({"ecommerce.gmv"}),
+                allowed_tables=frozenset(),
+                allowed_columns=frozenset(),
+                allowed_department_ids=frozenset({"D001"}),
+                sql_fallback_allowed=False,
+            ),
+        )
+
+        class _ExecutionService:
+            def __init__(self):
+                self.requests = []
+
+            async def execute(self, request):
+                self.requests.append(request)
+                return MetricExecutionResult(
+                    data=[{"ecommerce.gmv": "123.45"}],
+                    cube_query=cube_query,
+                    verified=True,
+                )
+
+        execution_service = _ExecutionService()
+        cube_repository = _FakeCubeRepository()
+        events = []
+        runtime = SimpleNamespace(
+            context={
+                "auth": principal.auth,
+                "permissions": principal.permissions,
+                "metric_execution_service": execution_service,
+                "cube_repository": cube_repository,
+                "metadata_release_version": "release-1",
+            },
+            stream_writer=events.append,
+        )
+
+        await execute_cube_query({"cube_query": cube_query}, runtime)
+
+        self.assertEqual([], cube_repository.calls)
+        self.assertEqual(1, len(execution_service.requests))
+        request = execution_service.requests[0]
+        self.assertEqual(cube_query, request.cube_query)
+        self.assertEqual("user-1", request.principal.auth.user_id)
+        self.assertEqual("release-1", request.metadata_release_version)
+        self.assertTrue(events[-1]["verified"])
+        self.assertEqual("result", events[-1]["type"])
 
 
 class SQLResultProvenanceTest(unittest.IsolatedAsyncioTestCase):

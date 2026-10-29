@@ -83,6 +83,7 @@ from app.services.knowledge_graph_service import KnowledgeGraphService
 from app.services.metadata_release_coordinator import SemanticModelReleaseCoordinator
 from app.services.metric_candidate_service import MetricCandidateService
 from app.services.metric_catalog_service import MetricCatalogService
+from app.services.metric_execution_service import MetricExecutionService
 from app.services.query_service import QueryService
 from app.services.semantic_metric_relation_service import SemanticMetricRelationService
 from app.services.semantic_model_release_adapter import SemanticModelReleaseAdapter
@@ -499,6 +500,15 @@ async def get_cube_repository() -> CubeRepository:
     )
 
 
+async def get_metric_execution_service(
+    cube_repository: Annotated[CubeRepository, Depends(get_cube_repository)],
+    cache_service: Annotated[CacheService, Depends(get_cache_service)],
+) -> MetricExecutionService:
+    """创建请求级共享指标执行服务。"""
+
+    return MetricExecutionService(cube_repository, cache_service)
+
+
 async def get_value_es_repository() -> ValueESRepository:
     """创建字段取值全文检索仓储"""
 
@@ -562,6 +572,9 @@ async def get_query_service(
         Depends(get_knowledge_graph_repository),
     ],
     cache_service: Annotated[CacheService, Depends(get_cache_service)],
+    metric_execution_service: Annotated[
+        MetricExecutionService, Depends(get_metric_execution_service)
+    ],
 ) -> QueryService:
     """组装一次查询所需的业务服务"""
 
@@ -573,6 +586,7 @@ async def get_query_service(
         column_qdrant_repository=column_qdrant_repository,
         cube_member_qdrant_repository=cube_member_qdrant_repository,
         cube_repository=cube_repository,
+        metric_execution_service=metric_execution_service,
         value_es_repository=value_es_repository,
         query_audit_repository=query_audit_repository,
         query_session_repository=query_session_repository,

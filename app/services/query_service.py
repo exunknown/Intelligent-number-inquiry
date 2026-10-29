@@ -71,6 +71,7 @@ from app.repositories.redis.sse_event_repository import SSEEventRepository
 from app.security.sql_policy import SQLPolicyEngine
 from app.services.cache_service import CacheService
 from app.services.conversation_context import ConversationContextBuilder
+from app.services.metric_execution_service import MetricExecutionService
 from app.services.semantic_metric_relation_service import SemanticMetricRelationService
 
 _AUDIT_EVENT_FIELDS = (
@@ -409,6 +410,7 @@ class QueryService:
         ) = None,
         knowledge_graph_config: Mapping[str, object] | None = None,
         metrics: QueryMetrics | None = None,
+        metric_execution_service: MetricExecutionService | None = None,
     ):
         self.meta_mysql_repository = meta_mysql_repository
         self.dw_mysql_repository = dw_mysql_repository
@@ -436,6 +438,10 @@ class QueryService:
         self.knowledge_graph_repository = knowledge_graph_repository
         self.knowledge_graph_config = knowledge_graph_config
         self.metrics = metrics or get_query_metrics()
+        self.metric_execution_service = (
+            metric_execution_service
+            or MetricExecutionService(cube_repository, cache_service)
+        )
 
     async def _load_semantic_model_snapshot(self, budget: RequestBudget):
         """Best-effort load on its isolated session within the request budget."""
@@ -671,6 +677,7 @@ class QueryService:
             embedding_client=self.embedding_client,
             cube_member_qdrant_repository=self.cube_member_qdrant_repository,
             cube_repository=self.cube_repository,
+            metric_execution_service=self.metric_execution_service,
             value_es_repository=self.value_es_repository,
             meta_mysql_repository=self.meta_mysql_repository,
             dw_mysql_repository=self.dw_mysql_repository,

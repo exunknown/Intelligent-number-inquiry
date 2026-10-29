@@ -33,6 +33,7 @@ from app.repositories.qdrant.cube_member_qdrant_repository import (
 )
 from app.security.sql_policy import SQLPolicyEngine
 from app.services.cache_service import CacheService
+from app.services.metric_execution_service import MetricExecutionService
 from app.services.semantic_metric_relation_service import SemanticMetricRelationService
 
 
@@ -47,6 +48,8 @@ class DataAgentContext(TypedDict):
     cube_member_qdrant_repository: CubeMemberQdrantRepository
     # Cube 查询仓储，负责执行已通过确定性校验的指标查询
     cube_repository: CubeRepository
+    # 共享指标执行服务，问数节点和未来洞察服务复用同一入口
+    metric_execution_service: MetricExecutionService
     # 字段取值全文检索仓储，负责从 Elasticsearch 检索真实字段值
     value_es_repository: ValueESRepository
     # 元数据仓储，负责在召回结果合并时补齐字段 表 主外键等结构信息

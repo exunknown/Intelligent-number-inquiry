@@ -55,6 +55,7 @@ from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantReposit
 from app.repositories.qdrant.cube_member_qdrant_repository import (
     CubeMemberQdrantRepository,
 )
+from app.services.metric_execution_service import MetricExecutionService
 
 
 def route_query_mode(state: DataAgentState) -> str:
@@ -237,6 +238,7 @@ if __name__ == "__main__":
                     embedding_client=embedding_manager.client,
                     cube_member_qdrant_repository=cube_member_qdrant_repository,
                     cube_repository=cube_repository,
+                    metric_execution_service=MetricExecutionService(cube_repository),
                     value_es_repository=value_es_repository,
                     meta_mysql_repository=meta_mysql_repository,
                     dw_mysql_repository=dw_mysql_repository,
