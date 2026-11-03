@@ -25,6 +25,7 @@ export type AnalysisBlockEvent = {
   block_type: InsightBlockType;
   title: string;
   status: InsightBlockStatus;
+  display_order: number;
   data: Record<string, unknown>;
   evidence_refs: string[];
   warnings: string[];

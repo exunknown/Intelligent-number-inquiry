@@ -30,12 +30,18 @@ export function reduceInsightEvent(
         ],
       };
     case "analysis_block":
+      const blocks = state.blocks.some(
+        (item) => item.block_id === event.block_id,
+      )
+        ? state.blocks.map((item) =>
+            item.block_id === event.block_id ? event : item,
+          )
+        : [...state.blocks, event];
       return {
         ...state,
-        blocks: [
-          ...state.blocks.filter((item) => item.block_id !== event.block_id),
-          event,
-        ],
+        blocks: blocks.sort(
+          (left, right) => left.display_order - right.display_order,
+        ),
       };
     case "report_result":
       return { ...state, result: event, running: false };

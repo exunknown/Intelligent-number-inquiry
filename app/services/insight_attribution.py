@@ -23,7 +23,17 @@ class AttributionResult:
     parent_current: Decimal
     parent_baseline: Decimal
     parent_change: Decimal
+    current_reconciled: bool
+    baseline_reconciled: bool
     reconciled: bool
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class StructureAttributionResult:
+    rows: tuple[ContributionRow, ...]
+    parent_current: Decimal
+    current_reconciled: bool
     warnings: tuple[str, ...]
 
 
@@ -42,16 +52,19 @@ def calculate_additive_attribution(
     unmapped_current: Decimal = Decimal("0"),
     unmapped_baseline: Decimal = Decimal("0"),
     empty_member_policy: Literal["zero", "missing"] = "missing",
+    current_complete: bool = False,
+    baseline_complete: bool = False,
     epsilon: Decimal = Decimal("0.000001"),
 ) -> AttributionResult:
     """计算成员贡献并校验成员合计是否等于父级指标。"""
 
     members = sorted(set(current) | set(baseline))
-    missing_members = {
+    single_sided_members = {
         member for member in members if member not in current or member not in baseline
     }
     parent_change = parent_current - parent_baseline
-    if empty_member_policy == "missing" and missing_members:
+    complete = current_complete and baseline_complete
+    if not complete and empty_member_policy == "missing" and single_sided_members:
         rows = tuple(
             ContributionRow(
                 member=member,
@@ -69,15 +82,19 @@ def calculate_additive_attribution(
             parent_current=parent_current,
             parent_baseline=parent_baseline,
             parent_change=parent_change,
+            current_reconciled=False,
+            baseline_reconciled=False,
             reconciled=False,
-            warnings=("部分维度成员缺少本期或基期数据，无法完成归因对账。",),
+            warnings=("期间数据不完整，不能将单边缺失补零。",),
         )
 
     current_values = {member: current.get(member, Decimal("0")) for member in members}
     baseline_values = {member: baseline.get(member, Decimal("0")) for member in members}
     show_net_share = abs(parent_change) > epsilon
-    show_structure = parent_current > 0 and all(
-        value >= 0 for value in current_values.values()
+    show_structure = (
+        parent_current > 0
+        and all(value >= 0 for value in current_values.values())
+        and unmapped_current >= 0
     )
     rows = []
     for member in members:
@@ -105,9 +122,17 @@ def calculate_additive_attribution(
             )
         )
 
-    current_delta = sum(current_values.values(), unmapped_current) - parent_current
-    baseline_delta = sum(baseline_values.values(), unmapped_baseline) - parent_baseline
-    reconciled = abs(current_delta) <= epsilon and abs(baseline_delta) <= epsilon
+    current_reconciled = (
+        current_complete
+        and abs(sum(current_values.values(), unmapped_current) - parent_current)
+        <= epsilon
+    )
+    baseline_reconciled = (
+        baseline_complete
+        and abs(sum(baseline_values.values(), unmapped_baseline) - parent_baseline)
+        <= epsilon
+    )
+    reconciled = current_reconciled and baseline_reconciled
     warnings = []
     if not show_net_share:
         warnings.append("总量基本持平，但内部可能存在正负贡献对冲。")
@@ -118,8 +143,50 @@ def calculate_additive_attribution(
         parent_current=parent_current,
         parent_baseline=parent_baseline,
         parent_change=parent_change,
+        current_reconciled=current_reconciled,
+        baseline_reconciled=baseline_reconciled,
         reconciled=reconciled,
         warnings=tuple(warnings),
+    )
+
+
+def calculate_structure_contribution(
+    *,
+    current: Mapping[str, Decimal],
+    parent_current: Decimal,
+    unmapped_current: Decimal = Decimal("0"),
+    complete: bool = False,
+    epsilon: Decimal = Decimal("0.000001"),
+) -> StructureAttributionResult:
+    """只依据本期完整证据计算结构占比，不制造基期或变化值。"""
+
+    show_share = (
+        complete
+        and parent_current > 0
+        and all(value >= 0 for value in current.values())
+        and unmapped_current >= 0
+    )
+    rows = tuple(
+        ContributionRow(
+            member=member,
+            current=current[member],
+            baseline=None,
+            change=None,
+            structure_share=(current[member] / parent_current if show_share else None),
+            net_change_share=None,
+            status="present",
+        )
+        for member in sorted(current)
+    )
+    current_reconciled = (
+        complete
+        and abs(sum(current.values(), unmapped_current) - parent_current) <= epsilon
+    )
+    return StructureAttributionResult(
+        rows=rows,
+        parent_current=parent_current,
+        current_reconciled=current_reconciled,
+        warnings=() if current_reconciled else ("本期结构证据不完整。",),
     )
 
 

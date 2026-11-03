@@ -1,9 +1,15 @@
+import asyncio
+import json
 import unittest
+import uuid
+
+from sqlalchemy.exc import InvalidRequestError
 
 from app.core.context import request_id_ctx_var
 from app.entities.auth import AuthContext, PermissionSnapshot, QueryPrincipal
 from app.entities.metric_execution import MetricExecutionResult
 from app.entities.metric_query import MetricQuery, MetricQueryDecision
+from app.repositories.mysql.meta.query_audit_repository import QueryAuditRepository
 from app.services.insight_query_audit_service import InsightQueryAuditService
 
 
@@ -18,6 +24,41 @@ class _Repository:
         self.request_id = request_id_ctx_var.get()
         if self.error is not None:
             raise self.error
+
+
+class _ConcurrentGuardSession:
+    """模拟请求级 AsyncSession 的并发护栏：提交进行中禁止并发操作。"""
+
+    def __init__(self):
+        self.saved = []
+        self._pending = None
+        self._provisioning = False
+
+    def add(self, model):
+        if self._provisioning:
+            raise InvalidRequestError(
+                "This session is provisioning a new connection; "
+                "concurrent operations are not permitted"
+            )
+        self._pending = model
+
+    async def commit(self):
+        if self._provisioning:
+            raise InvalidRequestError(
+                "This session is provisioning a new connection; "
+                "concurrent operations are not permitted"
+            )
+        self._provisioning = True
+        try:
+            await asyncio.sleep(0)
+            self.saved.append(self._pending)
+            self._pending = None
+        finally:
+            self._provisioning = False
+
+    async def rollback(self):
+        self._pending = None
+        self._provisioning = False
 
 
 def _principal():
@@ -131,6 +172,79 @@ class InsightQueryAuditServiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("http-request-2", request_id_ctx_var.get())
         finally:
             request_id_ctx_var.reset(token)
+
+    async def test_uuid_root_request_id_is_stored_as_string_in_audit_json(self):
+        repository = _Repository()
+        service = InsightQueryAuditService(repository)
+        decision = _decision()
+        execution = MetricExecutionResult(
+            data=[{"ecommerce.gmv": "100"}],
+            cube_query=decision.cube_query,
+            verified=True,
+        )
+        root_request_id = uuid.uuid4()
+
+        await service.record(
+            root_request_id=root_request_id,
+            sequence=2,
+            principal=_principal(),
+            decision=decision,
+            execution=execution,
+            insight_context={
+                "root_request_id": root_request_id,
+                "parent_request_id": root_request_id,
+                "block_id": "overview",
+                "depth": 0,
+                "dimension_path": [],
+            },
+            outcome="success",
+            duration_ms=1,
+        )
+
+        insight_context = repository.record.metric_query["insight_context"]
+        self.assertEqual(str(root_request_id), insight_context["root_request_id"])
+        self.assertEqual(str(root_request_id), insight_context["parent_request_id"])
+        json.dumps(repository.record.metric_query)
+        json.dumps(repository.record.cube_query)
+        self.assertEqual(f"{root_request_id}:2", repository.request_id)
+
+
+class InsightQueryAuditServiceConcurrencyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_records_share_session_without_write_loss(self):
+        session = _ConcurrentGuardSession()
+        service = InsightQueryAuditService(QueryAuditRepository(session))
+        decision = _decision()
+        execution = MetricExecutionResult(
+            data=[{"ecommerce.gmv": "100"}],
+            cube_query=decision.cube_query,
+            verified=True,
+        )
+
+        async def record(sequence):
+            await service.record(
+                root_request_id="root-1",
+                sequence=sequence,
+                principal=_principal(),
+                decision=decision,
+                execution=execution,
+                insight_context={
+                    "root_request_id": "root-1",
+                    "parent_request_id": "root-1",
+                    "block_id": "overview",
+                    "depth": 0,
+                    "dimension_path": [],
+                },
+                outcome="success",
+                duration_ms=1,
+            )
+
+        await asyncio.gather(record(1), record(2))
+
+        self.assertEqual(2, len(session.saved))
+        self.assertEqual(
+            ["root-1:1", "root-1:2"],
+            sorted(model.request_id for model in session.saved),
+        )
 
 
 if __name__ == "__main__":

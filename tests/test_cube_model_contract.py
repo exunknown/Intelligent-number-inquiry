@@ -38,7 +38,7 @@ class CubeModelContractTest(unittest.TestCase):
 
         cubes = [cube for document in documents for cube in document.get("cubes", [])]
         self.assertEqual(
-            {"orders", "regions", "products", "customers", "dates"},
+            {"orders", "regions", "products", "customers", "dates", "departments"},
             {cube["name"] for cube in cubes},
         )
         self.assertTrue(all(cube.get("public") is False for cube in cubes))
@@ -54,6 +54,7 @@ class CubeModelContractTest(unittest.TestCase):
             "products": {"product_name", "category", "brand"},
             "customers": {"customer_name", "gender", "member_level"},
             "dates": {"order_date"},
+            "departments": {"department_name"},
         }
         for cube_name, expected_names in expected_dimensions.items():
             dimensions = base_cubes[cube_name]["dimensions"]
@@ -86,6 +87,7 @@ class CubeModelContractTest(unittest.TestCase):
             "orders.products",
             "orders.customers",
             "orders.dates",
+            "orders.departments",
         }
         self.assertEqual(
             expected_join_paths,
@@ -108,6 +110,8 @@ class CubeModelContractTest(unittest.TestCase):
             "gender",
             "member_level",
             "order_date",
+            "department_id",
+            "department_name",
         }
         self.assertEqual(
             expected_members,

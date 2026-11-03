@@ -48,12 +48,26 @@ class CubeRepositoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("POST", request.method)
             self.assertEqual("/cubejs-api/v1/load", request.url.path)
             self.assertEqual({"query": cube_query}, json.loads(request.content))
+            token = request.headers["Authorization"]
+            claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+            self.assertEqual(
+                {
+                    "sub": "user-1",
+                    "department_ids": ["D001", "D002"],
+                    "policy_version": 7,
+                    "iat": 1000,
+                    "exp": 1300,
+                },
+                claims,
+            )
             return httpx.Response(200, json={"data": []})
 
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(handler), base_url=self.config.base_url
         ) as client:
-            result = await CubeRepository(client, self.config).load(cube_query)
+            result = await CubeRepository(client, self.config, clock=lambda: 1000).load(
+                cube_query, "user-1", ["D002", "D001"], 7
+            )
 
         self.assertEqual({"data": []}, result)
 

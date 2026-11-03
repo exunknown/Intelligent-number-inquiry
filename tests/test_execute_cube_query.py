@@ -6,6 +6,7 @@ from app.core.query_errors import QueryExecutionError
 from app.entities.auth import AuthContext, PermissionSnapshot, QueryPrincipal
 from app.entities.column_info import ColumnInfo
 from app.entities.cube_member import CubeMember
+from app.entities.sql_execution import SQLExecutionResult
 from app.entities.table_info import TableInfo
 from app.services.metric_execution_service import MetricExecutionService
 
@@ -221,17 +222,23 @@ class SQLResultProvenanceTest(unittest.IsolatedAsyncioTestCase):
     async def test_sql_result_is_unverified_and_warns_for_manual_review(self):
         from app.agent.nodes.run_sql import run_sql
 
-        class _DWRepository:
+        class _SQLFallbackRepository:
             async def run(self, sql):
-                return [{"sql": sql}]
+                return SQLExecutionResult(
+                    rows=({"sql": sql},),
+                    row_count=1,
+                    result_bytes=20,
+                    truncated=False,
+                    duration_ms=1,
+                )
 
         events = []
         runtime = SimpleNamespace(
-            context={"dw_mysql_repository": _DWRepository()},
+            context={"sql_fallback_repository": _SQLFallbackRepository()},
             stream_writer=events.append,
         )
 
-        await run_sql({"sql": "SELECT 1"}, runtime)
+        await run_sql({"executable_sql": "SELECT 1"}, runtime)
 
         self.assertEqual(
             {
@@ -240,6 +247,8 @@ class SQLResultProvenanceTest(unittest.IsolatedAsyncioTestCase):
                 "source": "sql",
                 "verified": False,
                 "warning": "该结果由 Text-to-SQL 生成，未经业务口径验证，请人工核对。",
+                "row_count": 1,
+                "truncated": False,
             },
             events[-1],
         )
@@ -274,7 +283,17 @@ class SQLFallbackContextTest(unittest.IsolatedAsyncioTestCase):
 
         events = []
         runtime = SimpleNamespace(
-            context={"meta_mysql_repository": _MetaRepository()},
+            context={
+                "meta_mysql_repository": _MetaRepository(),
+                "permissions": PermissionSnapshot(
+                    policy_version=7,
+                    allowed_metrics=frozenset(),
+                    allowed_tables=frozenset({"fact_order"}),
+                    allowed_columns=frozenset({"fact_order.amount"}),
+                    allowed_department_ids=frozenset({"D001"}),
+                    sql_fallback_allowed=False,
+                ),
+            },
             stream_writer=events.append,
         )
 
@@ -335,7 +354,23 @@ class SQLFallbackContextTest(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertIn(
-            {"type": "metrics", "data": ["成交金额", "ecommerce.order_count"]},
+            {
+                "type": "metrics",
+                "data": [
+                    {
+                        "member_id": "ecommerce.gmv",
+                        "title": "成交金额",
+                        "role": "primary",
+                        "source_member_id": None,
+                    },
+                    {
+                        "member_id": "ecommerce.order_count",
+                        "title": "ecommerce.order_count",
+                        "role": "primary",
+                        "source_member_id": None,
+                    },
+                ],
+            },
             events,
         )
 
@@ -405,7 +440,23 @@ class SQLFallbackContextTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertIn(
-            {"type": "metrics", "data": ["成交金额", "ecommerce.order_count"]},
+            {
+                "type": "metrics",
+                "data": [
+                    {
+                        "member_id": "ecommerce.gmv",
+                        "title": "成交金额",
+                        "role": "primary",
+                        "source_member_id": None,
+                    },
+                    {
+                        "member_id": "ecommerce.order_count",
+                        "title": "ecommerce.order_count",
+                        "role": "primary",
+                        "source_member_id": None,
+                    },
+                ],
+            },
             events,
         )
 

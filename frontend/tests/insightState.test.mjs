@@ -99,6 +99,52 @@ test("报告状态按分析块 ID 替换并处理结果与错误终态", () => {
   assert.equal(failed.error, error);
 });
 
+test("分析块按显示序号稳定排序，重放同 ID 不重复或移动并列项", () => {
+  const overview = {
+    type: "analysis_block",
+    block_id: "overview",
+    block_type: "metric_overview",
+    title: "指标概览",
+    status: "success",
+    display_order: 1,
+    data: {},
+    evidence_refs: [],
+    warnings: [],
+  };
+  const graph = {
+    ...overview,
+    block_id: "graph",
+    block_type: "knowledge_graph_context",
+    title: "业务关系背景",
+    display_order: 0,
+  };
+  const notes = {
+    ...overview,
+    block_id: "notes",
+    block_type: "static_text",
+    title: "口径说明",
+  };
+
+  let state = reduceInsightEvent(createInitialInsightState(), overview);
+  state = reduceInsightEvent(state, graph);
+  state = reduceInsightEvent(state, notes);
+  assert.deepEqual(
+    state.blocks.map((block) => block.block_id),
+    ["graph", "overview", "notes"],
+  );
+
+  state = reduceInsightEvent(state, {
+    ...overview,
+    data: { current: "100" },
+  });
+  assert.deepEqual(
+    state.blocks.map((block) => block.block_id),
+    ["graph", "overview", "notes"],
+  );
+  assert.equal(state.blocks.length, 3);
+  assert.equal(state.blocks[1].data.current, "100");
+});
+
 test("默认周期为上一个完整自然月及其前一自然月", () => {
   const variables = createDefaultInsightVariables(new Date(2026, 9, 29));
 

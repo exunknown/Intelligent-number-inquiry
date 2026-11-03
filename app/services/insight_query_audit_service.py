@@ -1,6 +1,8 @@
 """洞察派生指标查询的独立审计适配器。"""
 
+import asyncio
 from dataclasses import asdict
+from uuid import UUID
 
 from app.core.context import request_id_ctx_var
 from app.core.log import logger
@@ -12,12 +14,16 @@ def _json_safe(value):
         return {str(key): _json_safe(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_json_safe(item) for item in value]
+    if isinstance(value, UUID):
+        return str(value)
     return value
 
 
 class InsightQueryAuditService:
     def __init__(self, repository=None):
         self.repository = repository
+        # 并发派生查询共用请求级 AsyncSession，审计写入必须串行
+        self._save_lock = asyncio.Lock()
 
     async def record(
         self,
@@ -67,7 +73,8 @@ class InsightQueryAuditService:
         )
         token = request_id_ctx_var.set(f"{root_request_id}:{sequence}")
         try:
-            await self.repository.save(record)
+            async with self._save_lock:
+                await self.repository.save(record)
         except Exception:
             logger.warning(
                 "Failed to save insight query audit root_request_id={} sequence={}",

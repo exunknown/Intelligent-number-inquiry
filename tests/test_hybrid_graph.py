@@ -3,7 +3,9 @@ import unittest
 from pathlib import Path
 
 from app.core.query_errors import QueryExecutionError
+from app.entities.auth import AuthContext, PermissionSnapshot
 from app.entities.cube_member import CubeMember
+from app.services.metric_execution_service import MetricExecutionService
 
 
 def _measure(name="ecommerce.gmv"):
@@ -21,6 +23,29 @@ def _measure(name="ecommerce.gmv"):
     )
 
 
+def _context(repository):
+    return {
+        "cube_repository": repository,
+        "metric_execution_service": MetricExecutionService(repository),
+        "auth": AuthContext(
+            user_id="user-1",
+            username="analyst",
+            roles=frozenset({"analyst"}),
+            token_id=None,
+            issued_at=0,
+            expires_at=0,
+        ),
+        "permissions": PermissionSnapshot(
+            policy_version=7,
+            allowed_metrics=frozenset({"ecommerce.gmv"}),
+            allowed_tables=frozenset(),
+            allowed_columns=frozenset(),
+            allowed_department_ids=frozenset({"D001"}),
+            sql_fallback_allowed=False,
+        ),
+    }
+
+
 class HybridGraphTest(unittest.TestCase):
     def test_graph_contains_metric_path_and_existing_sql_fallback(self):
         from app.agent.graph import graph
@@ -30,15 +55,21 @@ class HybridGraphTest(unittest.TestCase):
         edges = {(edge.source, edge.target) for edge in compiled.edges}
 
         expected_nodes = {
+            "resolve_conversation",
+            "conversation_clarification",
             "extract_keywords",
+            "classify_query_intent",
             "recall_column",
             "recall_value",
             "recall_cube_member",
+            "recall_knowledge_graph",
+            "answer_knowledge_graph",
             "merge_retrieved_info",
             "semantic_coverage_gate",
             "generate_metric_query",
             "validate_metric_query",
             "execute_cube_query",
+            "sql_security_gate",
             "route_selector",
             "selector_agent",
             "apply_selector",
@@ -46,34 +77,44 @@ class HybridGraphTest(unittest.TestCase):
             "generate_sql",
             "validate_sql",
             "correct_sql",
+            "estimate_sql",
             "run_sql",
         }
         self.assertTrue(expected_nodes <= nodes)
         self.assertNotIn("recall_metric", nodes)
 
         expected_edges = {
-            ("extract_keywords", "recall_column"),
-            ("extract_keywords", "recall_value"),
-            ("extract_keywords", "recall_cube_member"),
-            ("recall_column", "merge_retrieved_info"),
-            ("recall_value", "merge_retrieved_info"),
-            ("recall_cube_member", "merge_retrieved_info"),
+            ("resolve_conversation", "extract_keywords"),
+            ("resolve_conversation", "conversation_clarification"),
+            ("conversation_clarification", "__end__"),
+            ("extract_keywords", "classify_query_intent"),
+            ("classify_query_intent", "recall_column"),
+            ("classify_query_intent", "recall_value"),
+            ("classify_query_intent", "recall_cube_member"),
+            ("recall_column", "recall_knowledge_graph"),
+            ("recall_value", "recall_knowledge_graph"),
+            ("recall_cube_member", "recall_knowledge_graph"),
+            ("recall_knowledge_graph", "answer_knowledge_graph"),
+            ("recall_knowledge_graph", "merge_retrieved_info"),
+            ("answer_knowledge_graph", "__end__"),
             ("merge_retrieved_info", "semantic_coverage_gate"),
             ("semantic_coverage_gate", "generate_metric_query"),
-            ("semantic_coverage_gate", "route_selector"),
+            ("semantic_coverage_gate", "sql_security_gate"),
             ("generate_metric_query", "validate_metric_query"),
             ("validate_metric_query", "execute_cube_query"),
-            ("validate_metric_query", "route_selector"),
+            ("validate_metric_query", "sql_security_gate"),
             ("execute_cube_query", "__end__"),
+            ("sql_security_gate", "route_selector"),
             ("route_selector", "add_extra_context"),
             ("route_selector", "selector_agent"),
             ("selector_agent", "apply_selector"),
             ("apply_selector", "add_extra_context"),
             ("add_extra_context", "generate_sql"),
             ("generate_sql", "validate_sql"),
-            ("validate_sql", "run_sql"),
+            ("validate_sql", "estimate_sql"),
             ("validate_sql", "correct_sql"),
-            ("correct_sql", "run_sql"),
+            ("correct_sql", "validate_sql"),
+            ("estimate_sql", "run_sql"),
             ("run_sql", "__end__"),
         }
         self.assertTrue(expected_edges <= edges)
@@ -181,7 +222,9 @@ class HybridGraphNoFallbackTest(unittest.IsolatedAsyncioTestCase):
                 self.error = error
                 self.calls = []
 
-            async def load(self, query):
+            async def load(
+                self, query, user_id, department_ids, policy_version, **kwargs
+            ):
                 self.calls.append(query)
                 raise self.error
 
@@ -208,7 +251,7 @@ class HybridGraphNoFallbackTest(unittest.IsolatedAsyncioTestCase):
                                 "query": {"measures": [measure.name]},
                             },
                         },
-                        context={"cube_repository": repository},
+                        context=_context(repository),
                     )
 
                 self.assertIs(error, raised.exception)
@@ -220,7 +263,9 @@ class HybridGraphNoFallbackTest(unittest.IsolatedAsyncioTestCase):
             def __init__(self):
                 self.calls = []
 
-            async def load(self, query):
+            async def load(
+                self, query, user_id, department_ids, policy_version, **kwargs
+            ):
                 self.calls.append(query)
                 raise AssertionError("validation failure must not execute Cube")
 
@@ -239,7 +284,7 @@ class HybridGraphNoFallbackTest(unittest.IsolatedAsyncioTestCase):
                         "query": {"measures": ["ecommerce.unknown"]},
                     },
                 },
-                context={"cube_repository": repository},
+                context=_context(repository),
             )
 
         self.assertEqual("unknown_member", raised.exception.code)

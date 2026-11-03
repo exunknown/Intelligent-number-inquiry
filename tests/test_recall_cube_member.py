@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
+from app.entities.auth import PermissionSnapshot
 from app.entities.cube_member import CubeMember
 
 
@@ -10,6 +11,8 @@ def _member(
     *,
     source_column_id: str | None = None,
 ) -> CubeMember:
+    if source_column_id is None and member_type == "time_dimension":
+        source_column_id = "dim_date.date_id"
     return CubeMember(
         name=name,
         cube_name="ecommerce",
@@ -21,6 +24,23 @@ def _member(
         ai_context="",
         source_column_id=source_column_id,
         filterable=member_type == "dimension",
+    )
+
+
+def _permissions(members: list[CubeMember]) -> PermissionSnapshot:
+    return PermissionSnapshot(
+        policy_version=7,
+        allowed_metrics=frozenset(
+            member.name for member in members if member.member_type == "measure"
+        ),
+        allowed_tables=frozenset(),
+        allowed_columns=frozenset(
+            member.source_column_id
+            for member in members
+            if member.source_column_id is not None
+        ),
+        allowed_department_ids=frozenset({"D001"}),
+        sql_fallback_allowed=False,
     )
 
 
@@ -54,6 +74,9 @@ class _FakeCubeMemberRepository:
     async def list_members(self) -> list[CubeMember]:
         return self.members
 
+    async def get_alias_target(self) -> str | None:
+        return None
+
 
 class RecallCubeMemberTest(unittest.IsolatedAsyncioTestCase):
     async def test_embeds_each_unique_term_once_and_searches_both_member_groups(self):
@@ -76,6 +99,7 @@ class RecallCubeMemberTest(unittest.IsolatedAsyncioTestCase):
             context={
                 "embedding_client": embedding_client,
                 "cube_member_qdrant_repository": repository,
+                "permissions": _permissions(members),
             },
             stream_writer=events.append,
         )
@@ -134,6 +158,7 @@ class RecallCubeMemberTest(unittest.IsolatedAsyncioTestCase):
             context={
                 "embedding_client": _FakeEmbeddingClient(),
                 "cube_member_qdrant_repository": repository,
+                "permissions": _permissions(members),
             },
             stream_writer=lambda event: None,
         )
@@ -152,7 +177,11 @@ class RecallCubeMemberTest(unittest.IsolatedAsyncioTestCase):
 
         members = [
             _member("ecommerce.gmv", "measure"),
-            _member("ecommerce.region_name", "dimension"),
+            _member(
+                "ecommerce.region_name",
+                "dimension",
+                source_column_id="dim_region.region_name",
+            ),
             _member("ecommerce.order_date", "time_dimension"),
         ]
         repository = _FakeCubeMemberRepository(members)
@@ -167,6 +196,7 @@ class RecallCubeMemberTest(unittest.IsolatedAsyncioTestCase):
             context={
                 "embedding_client": _FakeEmbeddingClient(),
                 "cube_member_qdrant_repository": repository,
+                "permissions": _permissions(members),
             },
             stream_writer=lambda event: None,
         )

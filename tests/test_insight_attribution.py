@@ -3,6 +3,7 @@ from decimal import Decimal as D
 
 from app.services.insight_attribution import (
     calculate_additive_attribution,
+    calculate_structure_contribution,
     select_expansion_members,
     supports_additive_attribution,
 )
@@ -15,6 +16,8 @@ class InsightAttributionTest(unittest.TestCase):
             baseline={"华东": D("100"), "华北": D("20")},
             parent_current=D("100"),
             parent_baseline=D("120"),
+            current_complete=True,
+            baseline_complete=True,
         )
 
         east = next(row for row in result.rows if row.member == "华东")
@@ -41,6 +44,8 @@ class InsightAttributionTest(unittest.TestCase):
             parent_current=D("5"),
             parent_baseline=D("8"),
             empty_member_policy="zero",
+            current_complete=True,
+            baseline_complete=True,
         )
         self.assertEqual(
             {"NEW": "new", "LOST": "lost"},
@@ -67,6 +72,8 @@ class InsightAttributionTest(unittest.TestCase):
             parent_baseline=D("120"),
             unmapped_current=D("20"),
             unmapped_baseline=D("20"),
+            current_complete=True,
+            baseline_complete=True,
         )
 
         self.assertTrue(result.reconciled)
@@ -78,6 +85,8 @@ class InsightAttributionTest(unittest.TestCase):
             parent_baseline=D("120"),
             unmapped_current=D("20"),
             unmapped_baseline=D("20"),
+            current_complete=True,
+            baseline_complete=True,
         )
         self.assertFalse(unreconciled.reconciled)
         self.assertIn("部分证据", unreconciled.warnings[-1])
@@ -111,6 +120,8 @@ class InsightAttributionTest(unittest.TestCase):
             baseline={"A": D("100"), "B": D("10")},
             parent_current=D("100"),
             parent_baseline=D("110"),
+            current_complete=True,
+            baseline_complete=True,
         )
 
         self.assertEqual(("A",), select_expansion_members(result))
@@ -122,8 +133,116 @@ class InsightAttributionTest(unittest.TestCase):
             baseline={"A": D("100")},
             parent_current=D("999"),
             parent_baseline=D("110"),
+            current_complete=True,
+            baseline_complete=True,
         )
         self.assertEqual((), select_expansion_members(unreconciled))
+
+    def test_complete_periods_allow_single_sided_zero_fill(self):
+        result = calculate_additive_attribution(
+            current={"NEW": D("5")},
+            baseline={"LOST": D("8")},
+            parent_current=D("5"),
+            parent_baseline=D("8"),
+            empty_member_policy="missing",
+            current_complete=True,
+            baseline_complete=True,
+        )
+
+        self.assertEqual(
+            {"NEW": "new", "LOST": "lost"},
+            {row.member: row.status for row in result.rows},
+        )
+        new_row = next(row for row in result.rows if row.member == "NEW")
+        self.assertEqual(D("0"), new_row.baseline)
+        self.assertEqual(D("5"), new_row.change)
+        self.assertTrue(result.current_reconciled)
+        self.assertTrue(result.baseline_reconciled)
+        self.assertTrue(result.reconciled)
+
+    def test_incomplete_period_never_turns_missing_into_zero(self):
+        result = calculate_additive_attribution(
+            current={"A": D("5")},
+            baseline={},
+            parent_current=D("5"),
+            parent_baseline=D("0"),
+            current_complete=True,
+            baseline_complete=False,
+        )
+
+        self.assertFalse(result.reconciled)
+        self.assertFalse(result.current_reconciled)
+        self.assertFalse(result.baseline_reconciled)
+        self.assertTrue(all(row.status == "missing" for row in result.rows))
+        self.assertTrue(all(row.change is None for row in result.rows))
+        self.assertIn("不完整", result.warnings[0])
+
+    def test_reconciled_flags_are_tracked_per_period(self):
+        result = calculate_additive_attribution(
+            current={"A": D("80"), "B": D("20")},
+            baseline={"A": D("50")},
+            parent_current=D("100"),
+            parent_baseline=D("80"),
+            empty_member_policy="zero",
+            current_complete=True,
+            baseline_complete=True,
+        )
+
+        self.assertTrue(result.current_reconciled)
+        self.assertFalse(result.baseline_reconciled)
+        self.assertFalse(result.reconciled)
+
+    def test_structure_uses_only_current_period(self):
+        result = calculate_structure_contribution(
+            current={"A": D("80"), "B": D("20")},
+            parent_current=D("100"),
+            complete=True,
+        )
+
+        self.assertTrue(result.current_reconciled)
+        self.assertEqual(D("0.8"), result.rows[0].structure_share)
+        self.assertTrue(all(row.baseline is None for row in result.rows))
+        self.assertTrue(all(row.change is None for row in result.rows))
+        self.assertTrue(all(row.status == "present" for row in result.rows))
+        self.assertEqual((), result.warnings)
+
+    def test_structure_incomplete_period_hides_share(self):
+        result = calculate_structure_contribution(
+            current={"A": D("80"), "B": D("20")},
+            parent_current=D("100"),
+            complete=False,
+        )
+
+        self.assertFalse(result.current_reconciled)
+        self.assertTrue(all(row.structure_share is None for row in result.rows))
+        self.assertIn("不完整", result.warnings[0])
+
+    def test_structure_hides_share_for_negative_participants(self):
+        negative_member = calculate_structure_contribution(
+            current={"A": D("120"), "B": D("-20")},
+            parent_current=D("100"),
+            complete=True,
+        )
+        self.assertTrue(
+            all(row.structure_share is None for row in negative_member.rows)
+        )
+
+        negative_unmapped = calculate_structure_contribution(
+            current={"A": D("100")},
+            parent_current=D("90"),
+            unmapped_current=D("-10"),
+            complete=True,
+        )
+        self.assertTrue(
+            all(row.structure_share is None for row in negative_unmapped.rows)
+        )
+
+        zero_parent = calculate_structure_contribution(
+            current={"A": D("0")},
+            parent_current=D("0"),
+            complete=True,
+        )
+        self.assertTrue(all(row.structure_share is None for row in zero_parent.rows))
 
 
 if __name__ == "__main__":

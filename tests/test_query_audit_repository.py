@@ -12,6 +12,12 @@ class QueryAuditRepositoryTest(unittest.IsolatedAsyncioTestCase):
         session.rollback = AsyncMock()
         repository = QueryAuditRepository(session)
         record = QueryAuditRecord(
+            user_id="user-1",
+            username="analyst",
+            roles=("analyst",),
+            policy_version=7,
+            allowed_department_ids=("D001",),
+            authz_outcome="allowed",
             query_text="统计 GMV",
             query_mode="metric",
             route_reason="governed_measure_matched",
@@ -27,6 +33,12 @@ class QueryAuditRepositoryTest(unittest.IsolatedAsyncioTestCase):
         await repository.save(record)
 
         model = session.add.call_args.args[0]
+        self.assertEqual(record.user_id, model.user_id)
+        self.assertEqual(record.username, model.username)
+        self.assertEqual(["analyst"], model.roles)
+        self.assertEqual(record.policy_version, model.policy_version)
+        self.assertEqual(["D001"], model.allowed_department_ids)
+        self.assertEqual(record.authz_outcome, model.authz_outcome)
         self.assertEqual(record.query_text, model.query_text)
         self.assertEqual(record.metric_query, model.metric_query)
         self.assertEqual(record.cube_query, model.cube_query)
@@ -39,6 +51,12 @@ class QueryAuditRepositoryTest(unittest.IsolatedAsyncioTestCase):
         session.rollback = AsyncMock()
         repository = QueryAuditRepository(session)
         record = QueryAuditRecord(
+            user_id="user-1",
+            username="analyst",
+            roles=("analyst",),
+            policy_version=7,
+            allowed_department_ids=("D001",),
+            authz_outcome="allowed",
             query_text="统计 GMV",
             query_mode=None,
             route_reason=None,

@@ -35,9 +35,10 @@ class Evidence:
     source: Literal["metric", "knowledge_graph"]
     verified: bool
     payload: dict
-    parent_evidence_id: str | None = None
+    parent_evidence_ids: tuple[str, ...] = ()
     metadata_release_version: str | None = None
     graph_snapshot_version: str | None = None
+    complete: bool = True
 
 
 @dataclass(frozen=True)
@@ -49,9 +50,10 @@ class AnalysisBlock:
     data: dict
     evidence_refs: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    display_order: int | None = None
 
     def to_event(self) -> dict:
-        return {
+        event = {
             "type": "analysis_block",
             "block_id": self.block_id,
             "block_type": self.block_type,
@@ -61,6 +63,37 @@ class AnalysisBlock:
             "evidence_refs": list(self.evidence_refs),
             "warnings": list(self.warnings),
         }
+        if self.display_order is not None:
+            event["display_order"] = self.display_order
+        return event
+
+
+@dataclass(frozen=True)
+class InsightFact:
+    fact_id: str
+    evidence_id: str
+    metric_member: str
+    value_kind: Literal[
+        "current",
+        "baseline",
+        "change",
+        "change_rate",
+        "structure_share",
+        "net_change_share",
+    ]
+    value: str | None
+    display_literals: tuple[str, ...]
+    period: dict
+    filters: tuple[dict, ...]
+    dimension_path: tuple[dict, ...]
+    member: str | None
+    source_fact_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class NarrativeResult:
+    claims: tuple["InsightClaim", ...]
+    rejected_count: int
 
 
 @dataclass(frozen=True)
@@ -68,6 +101,20 @@ class InsightClaim:
     text: str
     claim_type: Literal["trend", "attribution", "context", "limitation"]
     evidence_refs: tuple[str, ...]
+    claim_form: Literal[
+        "metric_value",
+        "member_increase",
+        "member_decrease",
+        "member_flat",
+        "change_rate",
+        "structure_share",
+        "net_change_share",
+        "graph_relation",
+        "incomplete_data",
+        "unsupported_cause",
+    ]
+    fact_ids: tuple[str, ...] = ()
+    text_template: str = ""
 
 
 @dataclass(frozen=True)
@@ -85,6 +132,7 @@ class BlockDefinition:
     title: str
     depends_on: tuple[str, ...] = ()
     config: dict = field(default_factory=dict)
+    display_order: int | None = None
 
 
 @dataclass(frozen=True)

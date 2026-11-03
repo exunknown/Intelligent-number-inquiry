@@ -288,9 +288,10 @@ class ValidateMetricQueryTest(unittest.IsolatedAsyncioTestCase):
             },
             events[0],
         )
-        self.assertEqual("audit", events[1]["type"])
-        self.assertEqual(_matched_raw(), events[1]["metric_query"])
-        self.assertEqual(result["cube_query"], events[1]["cube_query"])
+        self.assertEqual({"type": "metrics", "data": []}, events[1])
+        self.assertEqual("audit", events[2]["type"])
+        self.assertEqual(_matched_raw(), events[2]["metric_query"])
+        self.assertEqual(result["cube_query"], events[2]["cube_query"])
 
     async def test_approved_unmatched_result_routes_sql(self):
         from app.agent.nodes.validate_metric_query import validate_metric_query
